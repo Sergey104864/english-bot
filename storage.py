@@ -27,6 +27,7 @@ def init_db() -> None:
                 ipa TEXT DEFAULT '',
                 ru TEXT NOT NULL,
                 example TEXT DEFAULT '',
+                example_ru TEXT DEFAULT '',
                 shows INTEGER DEFAULT 0,
                 correct INTEGER DEFAULT 0,
                 wrong INTEGER DEFAULT 0,
@@ -58,6 +59,13 @@ def init_db() -> None:
             """
         )
         conn.commit()
+
+    # миграция для старых баз: колонка с переводом примера
+    with connect() as conn:
+        columns = [row[1] for row in conn.execute("PRAGMA table_info(words)")]
+        if "example_ru" not in columns:
+            conn.execute("ALTER TABLE words ADD COLUMN example_ru TEXT DEFAULT ''")
+            conn.commit()
     seed()
 
 
@@ -68,9 +76,9 @@ def seed() -> None:
             return
         now = datetime.now().isoformat(timespec="seconds")
         conn.executemany(
-            "INSERT OR IGNORE INTO words (word, ipa, ru, example, created_at) "
-            "VALUES (?, ?, ?, ?, ?)",
-            [(w, ipa, ru, ex, now) for w, ipa, ru, ex in WORDS],
+            "INSERT OR IGNORE INTO words (word, ipa, ru, example, example_ru, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            [(w, ipa, ru, ex, ex_ru, now) for w, ipa, ru, ex, ex_ru in WORDS],
         )
         conn.commit()
 
@@ -108,12 +116,16 @@ def slot_sent(day: str, slot: str) -> bool:
     return row is not None
 
 
-def add_word(word: str, ru: str, ipa: str = "", example: str = "") -> bool:
+def add_word(word: str, ru: str, ipa: str = "", example: str = "", example_ru: str = "") -> bool:
     with connect() as conn:
         try:
             conn.execute(
-                "INSERT INTO words (word, ipa, ru, example, created_at) VALUES (?, ?, ?, ?, ?)",
-                (word.lower().strip(), ipa, ru, example, datetime.now().isoformat(timespec="seconds")),
+                "INSERT INTO words (word, ipa, ru, example, example_ru, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    word.lower().strip(), ipa, ru, example, example_ru,
+                    datetime.now().isoformat(timespec="seconds"),
+                ),
             )
             conn.commit()
             return True
