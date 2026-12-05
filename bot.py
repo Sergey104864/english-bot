@@ -9,7 +9,6 @@ import asyncio
 import logging
 import os
 import random
-import re
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
@@ -21,7 +20,6 @@ from aiogram.filters import Command, CommandObject
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from aiohttp import ClientSession, ClientTimeout, web
 from dotenv import load_dotenv
-from openai import AsyncOpenAI
 
 import storage as db
 
@@ -35,15 +33,8 @@ ADMIN_ID = int(os.getenv("ADMIN_ID") or "0")
 TZ = os.getenv("TZ", "Europe/Moscow")
 SLOTS = [s.strip() for s in (os.getenv("SLOTS") or "10:00,14:00,16:00,18:00,21:00").split(",") if s.strip()]
 
-OPENAI_API_KEY = (os.getenv("OPENAI_API_KEY") or "").strip()
-OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://api.proxyapi.ru/v1")
-OPENAI_MODEL = os.getenv("OPENAI_MODEL", "deepseek/deepseek-v4.1-flash")
-
 bot: Bot | None = None
-client: AsyncOpenAI | None = None
 dp = Dispatcher()
-
-CYRILLIC = re.compile(r"[а-яё]", re.IGNORECASE)
 
 # состояние теста в памяти: user_id -> {"queue": [...], "index": 0, "right": 0}
 quiz_state: dict[int, dict] = {}
@@ -215,9 +206,7 @@ async def cmd_start(message: types.Message) -> None:
         "/quiz — пройти тест сейчас\n"
         "/add слово перевод — добавить своё слово\n"
         "/stats — прогресс\n"
-        "/now — получить слово сразу\n"
-        "/tr текст — перевести\n\n"
-        "А если просто напишешь текст — переведу: английский на русский, русский на английский."
+        "/now — получить слово сразу"
     )
 
 
@@ -259,79 +248,6 @@ async def cmd_stats(message: types.Message) -> None:
         f"Ответов в тестах: {data['answered']} · верных {percent}%\n"
         f"Дней подряд: {db.streak_days()}"
     )
-
-
-# ---------- перевод ----------
-async def translate(text: str) -> str:
-    """Переводит текст: русский → английский, английский → русский."""
-    if client is None:
-        return "Перевод не настроен: добавьте OPENAI_API_KEY в переменные."
-
-    text = text.strip()
-    to_english = bool(CYRILLIC.search(text))
-    target = "английский" if to_english else "русский"
-    one_word = len(text.split()) == 1 and not to_english
-
-    if one_word:
-        instruction = (
-            "Пользователь прислал одно английское слово. Ответь строго в таком формате, "
-            "без лишних слов:\n"
-            "слово — перевод\n"
-            "/транскрипция/\n"
-            "пример на английском — перевод примера"
-        )
-    else:
-        instruction = (
-            f"Переведи текст на {target} язык. Ответь только переводом, "
-            "без пояснений и без исходного текста."
-        )
-
-    response = await client.chat.completions.create(
-        model=OPENAI_MODEL,
-        messages=[
-            {"role": "system", "content": instruction},
-            {"role": "user", "content": text},
-        ],
-        timeout=30,
-    )
-    return (response.choices[0].message.content or "").strip() or "Не получилось перевести."
-
-
-@dp.message(Command("tr"))
-async def cmd_translate(message: types.Message, command: CommandObject) -> None:
-    args = (command.args or "").strip()
-    if not args:
-        await message.answer(
-            "Пришли текст для перевода:\n"
-            "/tr hello, how are you?\n\n"
-            "Или просто напиши сообщение — переведу автоматически."
-        )
-        return
-
-    try:
-        await message.answer(await translate(args))
-    except Exception as exc:  # noqa: BLE001
-        log.warning("Ошибка перевода: %s", exc)
-        await message.answer("Не получилось перевести, попробуйте ещё раз.")
-
-
-@dp.message(F.text)
-async def free_text(message: types.Message) -> None:
-    """Любой текст без команды — переводим."""
-    text = (message.text or "").strip()
-    if not text or text.startswith("/"):
-        return
-
-    try:
-        await message.bot.send_chat_action(chat_id=message.chat.id, action="typing")
-    except Exception:  # noqa: BLE001
-        pass
-
-    try:
-        await message.answer(await translate(text))
-    except Exception as exc:  # noqa: BLE001
-        log.warning("Ошибка перевода: %s", exc)
-        await message.answer("Не получилось перевести, попробуйте ещё раз.")
 
 
 # ---------- расписание ----------
@@ -377,20 +293,10 @@ def build_session() -> AiohttpSession:
 
 
 async def main() -> None:
-    global bot, client
+    global bot
 
     if not BOT_TOKEN:
         raise SystemExit("BOT_TOKEN не задан")
-
-    if OPENAI_API_KEY:
-        client = AsyncOpenAI(
-            api_key=OPENAI_API_KEY,
-            base_url=OPENAI_BASE_URL,
-            timeout=30,
-            max_retries=1,
-        )
-    else:
-        log.warning("OPENAI_API_KEY не задан — перевод выключен")
 
     db.init_db()
     bot = Bot(
